@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.flip7.scorecard">
+  <!-- WebView can refuse https:// pages without this, even though every file comes from inside the app.
+       MainActivity answers every request itself, so the app never contacts the network. -->
+  <uses-permission android:name="android.permission.INTERNET" />
+  <application
+      android:label="@string/app_name"
+      android:icon="@mipmap/icon"
+      android:theme="@style/AppTheme"
+      android:allowBackup="true">
+    <activity
+        android:name=".MainActivity"
+        android:exported="true"
+        android:launchMode="singleTask"
+        android:windowSoftInputMode="adjustResize"
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>

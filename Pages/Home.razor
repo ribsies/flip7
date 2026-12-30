@@ -1,0 +1,285 @@
+@page "/"
+@page "/{*Rest}"
+@inject GameStore Store
+@inject IDialogService Dialogs
+@inject IJSRuntime JS
+
+<PageTitle>Flip 7 Score Card</PageTitle>
+
+@if (_game is null)
+{
+    <MudProgressCircular Indeterminate="true" Class="ma-4" />
+    return;
+}
+
+@* ---------- Scoreboard: totals (highest first) with this round's scores typed right in the rows ---------- *@
+@if (_game.Players.Count > 0)
+{
+    <MudPaper Class="panel scoreboard pa-4 mb-4" Elevation="0">
+        <div class="round-bar">
+            <MudText Typo="Typo.h6" Class="flex-grow-1">
+                @(_editingRound is null ? $"Round {_game.Rounds.Count + 1}" : $"Edit round {_game.Rounds.IndexOf(_editingRound) + 1}")
+            </MudText>
+            @if (_editingRound is not null)
+            {
+                <MudButton Variant="Variant.Text" OnClick="CancelEdit">Cancel</MudButton>
+            }
+            <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                       StartIcon="@(_editingRound is null ? Icons.Material.Filled.Add : Icons.Material.Filled.Check)"
+                       OnClick="SaveRound">
+                @(_editingRound is null ? "Add round" : "Save")
+            </MudButton>
+        </div>
+
+        <table class="standings">
+            <thead>
+                <tr>
+                    <th class="place"><span class="sr-only">Place</span></th>
+                    <th>Player</th>
+                    <th class="num need">To win</th>
+                    <th class="num">Total</th>
+                    <th class="entry">Round</th>
+                </tr>
+            </thead>
+            <tbody>
+                @* Sorted by saved rounds only, so rows never move while scores are being typed. *@
+                @foreach (var s in _game.Standings())
+                {
+                    var p = s.Player;
+                    var reached = _game.HasReachedTarget(p);
+                    <tr @key="p.Id" class="@(reached ? "reached" : null)">
+                        <td class="place">
+                            @if (_game.Rounds.Count == 0)
+                            {
+                                <span class="flip-card back" aria-hidden="true">7</span>
+                            }
+                            else
+                            {
+                                <span class="@($"flip-card n{s.Place % 13}")">@s.Place</span>
+                            }
+                        </td>
+                        <td class="name">
+                            @p.Name
+                            @if (reached)
+                            {
+                                <MudIcon Icon="@Icons.Material.Filled.EmojiEvents" Size="Size.Small" Class="trophy" Title="Reached the target" />
+                            }
+                        </td>
+                        <td class="num need">@(reached ? "–" : _game.PointsNeeded(p))</td>
+                        <td class="num total">@s.Total</td>
+                        <td class="entry">
+                            <MudNumericField T="int?" @bind-Value="_entry[p.Id]" Min="0"
+                                             Variant="Variant.Outlined" Margin="Margin.Dense"
+                                             HideSpinButtons="true" Placeholder="0" InputMode="InputMode.numeric"
+                                             aria-label="@($"{p.Name}, points this round")" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <MudText Typo="Typo.caption" Class="mt-2 d-block">Leave a box blank for 0 (e.g. a bust).</MudText>
+    </MudPaper>
+}
+
+@* ---------- Round history ---------- *@
+@if (_game.Rounds.Count > 0)
+{
+    <MudPaper Class="panel pa-4 mb-4" Elevation="0">
+        <MudText Typo="Typo.h6" Class="mb-3">Rounds</MudText>
+        <MudSimpleTable Dense="true" Hover="true" Bordered="true" Style="overflow-x:auto">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    @foreach (var p in _game.Players)
+                    {
+                        <th class="num">@p.Name</th>
+                    }
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (var i = 0; i < _game.Rounds.Count; i++)
+                {
+                    var round = _game.Rounds[i];
+                    <tr class="@(round == _editingRound ? "editing" : null)">
+                        <td>@(i + 1)</td>
+                        @foreach (var p in _game.Players)
+                        {
+                            <td class="num">@_game.ScoreFor(round, p)</td>
+                        }
+                        <td class="actions">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small"
+                                           aria-label="Edit round" OnClick="() => EditRound(round)" />
+                            <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small"
+                                           aria-label="Delete round" OnClick="() => DeleteRound(round)" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+            <tfoot>
+                <tr class="totals">
+                    <td>Total</td>
+                    @foreach (var p in _game.Players)
+                    {
+                        <td class="@(_game.HasReachedTarget(p) ? "num reached" : "num")">@_game.TotalFor(p)</td>
+                    }
+                    <td></td>
+                </tr>
+            </tfoot>
+        </MudSimpleTable>
+    </MudPaper>
+}
+
+@* ---------- Game setup ---------- *@
+<MudPaper Class="panel pa-4 mb-4" Elevation="0">
+    <div class="d-flex align-center mb-2">
+        <MudText Typo="Typo.h6" Class="flex-grow-1">Players</MudText>
+        <div class="target-field">
+            <MudNumericField T="int" Value="_game.TargetScore" ValueChanged="SetTarget" Label="Target"
+                             Min="1" Variant="Variant.Outlined" Margin="Margin.Dense" />
+        </div>
+    </div>
+
+    <div class="d-flex gap-2 mb-2">
+        <MudTextField @bind-Value="_newPlayerName" Label="Player name" Variant="Variant.Outlined"
+                      Margin="Margin.Dense" Immediate="true" OnKeyUp="OnNewPlayerKeyUp" Class="flex-grow-1" />
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd"
+                   OnClick="AddPlayer" Disabled="@string.IsNullOrWhiteSpace(_newPlayerName)">Add</MudButton>
+    </div>
+
+    @if (_game.Players.Count == 0)
+    {
+        <MudText Typo="Typo.body2" Color="Color.Secondary">Add the players to get started.</MudText>
+    }
+    else
+    {
+        <ul class="roster">
+            @foreach (var p in _game.Players)
+            {
+                <li @key="p.Id">
+                    <span>@p.Name</span>
+                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small"
+                                   aria-label="@($"Remove {p.Name}")" OnClick="() => RemovePlayer(p)" />
+                </li>
+            }
+        </ul>
+    }
+</MudPaper>
+
+<div class="d-flex justify-end">
+    <MudButton Variant="Variant.Filled" Class="new-game" StartIcon="@Icons.Material.Filled.RestartAlt"
+               OnClick="NewGame">New game</MudButton>
+</div>
+
+@code {
+    // Catch-all so the app still shows when hosted under another path (e.g. /index.html).
+    [Parameter] public string? Rest { get; set; }
+
+    private GameState? _game;
+    private string _newPlayerName = "";
+    private Dictionary<Guid, int?> _entry = new();
+    private Round? _editingRound;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _game = await Store.LoadAsync();
+        ResetEntry();
+    }
+
+    private void ResetEntry()
+    {
+        _entry = _game!.Players.ToDictionary(p => p.Id, _ => (int?)null);
+    }
+
+    private Task Save() => Store.SaveAsync(_game!);
+
+    private async Task SetTarget(int value)
+    {
+        _game!.TargetScore = Math.Max(1, value);
+        await Save();
+    }
+
+    private async Task OnNewPlayerKeyUp(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await AddPlayer();
+    }
+
+    private async Task AddPlayer()
+    {
+        var name = _newPlayerName.Trim();
+        if (name.Length == 0) return;
+
+        var player = new Player { Name = name };
+        _game!.Players.Add(player); // round history keeps this order; the scoreboard sorts
+        _entry[player.Id] = null;
+        _newPlayerName = "";
+        await Save();
+    }
+
+    private async Task RemovePlayer(Player p)
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync("Remove player",
+            $"Remove {p.Name} and all of their scores?", yesText: "Remove", cancelText: "Cancel");
+        if (ok != true) return;
+
+        _game!.Players.Remove(p);
+        foreach (var r in _game.Rounds) r.Scores.Remove(p.Id);
+        _entry.Remove(p.Id);
+        await Save();
+    }
+
+    private async Task SaveRound()
+    {
+        var scores = _game!.Players.ToDictionary(
+            p => p.Id,
+            p => Math.Max(0, _entry.TryGetValue(p.Id, out var v) ? v ?? 0 : 0));
+
+        if (_editingRound is null)
+            _game.Rounds.Add(new Round { Scores = scores });
+        else
+            _editingRound.Scores = scores;
+
+        _editingRound = null;
+        ResetEntry();
+        await Save();
+    }
+
+    private async Task EditRound(Round round)
+    {
+        _editingRound = round;
+        _entry = _game!.Players.ToDictionary(p => p.Id, p => (int?)_game.ScoreFor(round, p));
+        await JS.InvokeVoidAsync("scrollTo", 0, 0); // the score boxes are in the scoreboard at the top
+    }
+
+    private void CancelEdit()
+    {
+        _editingRound = null;
+        ResetEntry();
+    }
+
+    private async Task DeleteRound(Round round)
+    {
+        var number = _game!.Rounds.IndexOf(round) + 1;
+        var ok = await Dialogs.ShowMessageBoxAsync("Delete round",
+            $"Delete round {number}?", yesText: "Delete", cancelText: "Cancel");
+        if (ok != true) return;
+
+        _game.Rounds.Remove(round);
+        if (_editingRound == round) CancelEdit();
+        await Save();
+    }
+
+    private async Task NewGame()
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync("New game",
+            "Clear all scores? Players stay so you can play again.",
+            yesText: "Clear scores", noText: "Remove players too", cancelText: "Cancel");
+        if (ok is null) return;
+
+        _game!.Rounds.Clear();
+        if (ok == false) _game.Players.Clear();
+        _editingRound = null;
+        ResetEntry();
+        await Save();
+    }
+}
